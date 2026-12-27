@@ -23,6 +23,7 @@
         <div class="rh-sub">这个游戏是横屏的</div>
         <button id="rh-btn" type="button">点这里全屏 · 自动横屏</button>
         <div id="rh-msg"></div>
+        <div id="rh-skip">还是竖屏玩</div>
       </div>
       <div id="unity-footer">
         <div id="unity-webgl-logo"></div>
@@ -109,6 +110,9 @@
       window.addEventListener("load", function () {
         var b = document.getElementById("rh-btn");
         if (b) b.onclick = function () { rhGoLandscape(); };
+        // 手机开了「竖屏锁定」就转不过来（iPhone 尤其）：给个出口，别把游戏永远挡住
+        var sk = document.getElementById("rh-skip");
+        if (sk) sk.onclick = function () { document.body.className += " rh-skip"; };
       });
 
       var buildUrl = "Build";
