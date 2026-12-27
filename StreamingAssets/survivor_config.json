@@ -202,7 +202,7 @@
     "gap": 0.5,
     "align": "quad",
     "exitMode": "wrap",
-    "scale": 5
+    "scale": 2
   },
   "stages": [
     {

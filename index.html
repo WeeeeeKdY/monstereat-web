@@ -17,6 +17,13 @@
         </div>
       </div>
       <div id="unity-warning"> </div>
+      <div id="rotate-hint">
+        <div class="rh-phone">&#128241;</div>
+        <div class="rh-title">请把手机横过来玩</div>
+        <div class="rh-sub">这个游戏是横屏的</div>
+        <button id="rh-btn" type="button">点这里全屏 · 自动横屏</button>
+        <div id="rh-msg"></div>
+      </div>
       <div id="unity-footer">
         <div id="unity-webgl-logo"></div>
         <div id="unity-fullscreen-button"></div>
@@ -55,6 +62,54 @@
         }
         updateBannerVisibility();
       }
+
+      // ---------------- 手机方向处理 ----------------
+      // 为什么需要：网页无权旋转手机屏幕（那是系统「自动旋转」的事）。
+      // 唯一能主动做的：进入全屏后调 screen.orientation.lock('landscape')（必须先有用户手势）。
+      //   · Android Chrome / 微信内置浏览器：支持 → 会自动转成横屏
+      //   · iPhone Safari：requestFullscreen() 只有 iPad 支持、iPhone 不支持（caniuse: "only iPad, not iPhone"）
+      //     → 锁不了方向，只能提示用户手动把手机横过来
+      var rhIsMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+      function rhMsg(t) {
+        var e = document.getElementById("rh-msg");
+        if (e) e.textContent = t;
+        console.log("[Rotate] " + t);
+      }
+      function rhLock() {
+        if (screen.orientation && screen.orientation.lock) {
+          screen.orientation.lock("landscape").then(function () {
+            rhMsg("已锁定横屏");
+          }).catch(function (err) {
+            rhMsg("锁定横屏失败（" + (err && err.name ? err.name : err) + "）→ 请手动把手机横过来");
+          });
+        } else {
+          rhMsg("这个浏览器不支持自动横屏 → 请手动把手机横过来");
+        }
+      }
+      function rhGoLandscape() {
+        var t = document.getElementById("unity-container") || document.documentElement;
+        var rf = t.requestFullscreen || t.webkitRequestFullscreen;
+        if (!rf) {
+          // iPhone Safari 走到这里：没有元素级全屏 → 直接试锁（会失败，提示手动转）
+          rhMsg("这个浏览器不支持全屏（iPhone Safari 常见）→ 请手动把手机横过来玩");
+          rhLock();
+          return;
+        }
+        try {
+          var r = rf.call(t);
+          if (r && r.then) r.then(rhLock).catch(function (err) {
+            rhMsg("全屏被拒绝（" + (err && err.name ? err.name : err) + "）→ 请手动把手机横过来");
+          });
+          else rhLock();
+        } catch (e) {
+          rhMsg("全屏失败：" + e + " → 请手动把手机横过来");
+        }
+      }
+      if (rhIsMobile) document.body.className += " rh-mobile";
+      window.addEventListener("load", function () {
+        var b = document.getElementById("rh-btn");
+        if (b) b.onclick = function () { rhGoLandscape(); };
+      });
 
       var buildUrl = "Build";
       var loaderUrl = buildUrl + "/WebGL.loader.js";
