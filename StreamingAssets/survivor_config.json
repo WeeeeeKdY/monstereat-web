@@ -1,0 +1,372 @@
+{
+  "_说明": "幸存者模式（roguelike）的全部数值。改完保存，回 Unity 按 Cmd+R（Refresh）再 Play 就生效。每个块里的 _说明 写了字段含义；写漏/写错有代码默认值兜底。网页版/桌面版不用重打包：打包时这份会被另拷到 StreamingAssets/survivor_config.json，运行时优先读它（改完网页刷新页面 / 桌面版重启 app 就生效）。",
+  "_速查": "武器冷却/伤害/解锁等级 → weapons[]；升级三选一 & 强化幅度 → levelUp；每级所需经验 → player.expPerLevel（表外走 player.expBasePerLevel）；角色血量 & 小怪攻击力 → player.maxHp / spawn.minionDamage；一局时长（0=无限）→ time.limitSeconds；拼几张地图 → world.maps；糖果掉落 & 肉的刷新概率 → food；咬击时的镜头抖动 → camera；每阶段时长+每阶段小怪血量 → stages[]；等级换贴图/变大 → player.evolve / scalePerLevel / scaleMax；刷怪节奏 → spawn；等级上限/经验 → player。",
+  "_字段": {
+    "player": "角色：等级 / 经验 / 血量 / 体型 / 换形态（逐项见 player._字段）",
+    "food": "肉和糖：刷新概率、上限、掉落（逐项见 food._字段）",
+    "levelUp": "升级三选一卡牌：给几张卡 + 三种强化的幅度（逐项见 levelUp._字段）",
+    "camera": "咬击命中时的镜头抖动（逐项见 camera._字段）",
+    "time": "一局时长；0 = 无限时间（逐项见 time._字段）",
+    "world": "把所有地图拼成一块大地图（逐项见 world._字段）",
+    "stages": "阶段表（数组）：每阶段持续多久 + 这一阶段小怪多少血。从上往下接替，超过最后一行就按最后一行算。整套删空 → 退回 enemyHp 公式",
+    "spawn": "刷怪与小怪：刷怪节奏、小怪体型/速度/咬击（逐项见 spawn._字段）",
+    "enemyHp": "备用血量公式，只在 stages 删空时才用（逐项见 enemyHp._字段）",
+    "weapons": "5 把武器（数组）：伤害 / 成长 / 冷却 / 解锁等级 / 范围",
+    "stages[]": {
+      "name": "这一阶段的显示名（只用于日志/调试）",
+      "duration": "这一阶段持续多少秒（下一阶段从上一阶段结束时接上）。默认 60",
+      "enemyHp": "这一阶段小怪的基础血量（没在 enemyHpByMonster 里单独指定的怪都用这个）。默认 10",
+      "enemyHpByMonster": "可选：给「某种怪」单独设血量；留空数组 = 全用 enemyHp。元素是 { monsterId, hp }",
+      "enemyHpByMonster[].monsterId": "怪物编号 1~22（跟主菜单角色面板的先后顺序一致）",
+      "enemyHpByMonster[].hp": "这只怪在这一阶段的血量"
+    },
+    "weapons[]": {
+      "id": "武器 id，只能是 bite / fireball / iceball / whirl / skill 之一（对应代码里的实现）",
+      "unlockLevel": "从几级开始这张卡才会出现在三选一里（bite 是开局自带，不用抽）。默认 1",
+      "damage": "1 级时的单次伤害。默认 10",
+      "damagePerLevel": "每升一级加多少比例（0.10 = 每级 +10%；伤害 = damage*(1+damagePerLevel*(等级-1))）。默认 0.10",
+      "cooldown": "冷却秒数：bite = 咬击间隔（原版动画 1.0s，填更小会把动画抽快，最快约 0.45s）；其它 = 发射/触发间隔。默认 1",
+      "range": "自动锁敌距离（世界单位）。bite 填 0 = 用原版咬击距离；不需要锁敌的武器填 0 即可。默认 0",
+      "radius": "作用半径（火球/冰球的爆炸半径、旋风/技能的圈半径）。默认 0",
+      "speed": "投射物飞行速度（火球/冰球用）。默认 0",
+      "slow": "命中后附加的减速秒数（冰球用）。默认 0"
+    }
+  },
+  "player": {
+    "_说明": "角色成长。升级经验两条路：expPerLevel 表优先（每级所需经验直接写），超出表长才用 expBasePerLevel 的二次曲线接。每个字段的含义见下面的 _字段。",
+    "_字段": {
+      "levelCap": "等级上限；0 = 不设上限。默认 0",
+      "expBasePerLevel": "兜底经验曲线系数：升到 L 级共需 expBasePerLevel*(L-1)*L/2 点经验（表用完之后按 expBasePerLevel*当前等级 继续接）。默认 30",
+      "expPerLevel": "每级所需经验表（数组）：下标 0 = 1→2 级要多少，下标 1 = 2→3 级…；现在列到 20 级（1→21 级）。超出表长按 expBasePerLevel*当前等级 接；留空/删掉 → 全走二次曲线",
+      "maxHp": "角色血量上限：100 = 小怪每咬一口扣 spawn.minionDamage 点血，扣完才死；0/不写 = 不启用血量（回原版「等级 ≥ 玩家就一口咬死」）。默认 0",
+      "hpPips": "名字牌上把血量分成几格显示（10 = 1 格 10 血）；0 = 用原版护甲格。默认 0",
+      "killExpBase": "击杀经验 = killExpBase + 小怪等级 * killExpPerLevel。默认 35",
+      "killExpPerLevel": "同上，每级加多少。默认 8",
+      "scalePerLevel": "每升一级体型涨多少（0.01 = +1%）。默认 0.01",
+      "scaleMax": "体型上限倍率（1.15 = 最多大 15%）。默认 1.15",
+      "evolve": "换形态（换贴图）表（数组），按 level 升序；等级 ≥ level 就换成那一行的 form/tier，取最后一行满足的",
+      "evolve[].level": "到几级触发这一行",
+      "evolve[].form": "换成第几形态（1/2/3，对应原版三套贴图）",
+      "evolve[].tier": "形态内第几档（1/2/3）",
+      "moveSpeed": "玩家移速倍率（1 = 原版 1.7 世界单位/秒）。地图放大 world.scale 之后跑一张岛要更久，用这个把节奏拉回来。默认 1"
+    },
+    "levelCap": 0,
+    "expBasePerLevel": 30,
+    "expPerLevel": [
+      30,
+      60,
+      90,
+      120,
+      150,
+      180,
+      210,
+      240,
+      270,
+      300,
+      330,
+      360,
+      390,
+      420,
+      450,
+      480,
+      510,
+      540,
+      570,
+      600
+    ],
+    "maxHp": 100,
+    "hpPips": 10,
+    "killExpBase": 1,
+    "killExpPerLevel": 5,
+    "scalePerLevel": 0.01,
+    "scaleMax": 1.15,
+    "moveSpeed": 1,
+    "evolve": [
+      {
+        "level": 1,
+        "form": 1,
+        "tier": 1
+      },
+      {
+        "level": 2,
+        "form": 1,
+        "tier": 2
+      },
+      {
+        "level": 4,
+        "form": 1,
+        "tier": 3
+      },
+      {
+        "level": 5,
+        "form": 2,
+        "tier": 1
+      },
+      {
+        "level": 7,
+        "form": 2,
+        "tier": 2
+      },
+      {
+        "level": 9,
+        "form": 2,
+        "tier": 3
+      },
+      {
+        "level": 10,
+        "form": 3,
+        "tier": 1
+      },
+      {
+        "level": 12,
+        "form": 3,
+        "tier": 2
+      },
+      {
+        "level": 14,
+        "form": 3,
+        "tier": 3
+      }
+    ]
+  },
+  "food": {
+    "_说明": "幸存者模式地图上只长肉，糖果只从击杀掉落（捡到才加经验）。每个字段的含义见下面的 _字段。",
+    "_字段": {
+      "meatInterval": "每隔多少秒摸一次奖（再看 meatChance）。默认 2",
+      "meatChance": "摸中的概率 0~1 —— 这就是「肉的刷新概率」；摸中了才在屏幕外刷一块肉。默认 0.25",
+      "meatMax": "地上同时最多有几块肉。默认 12",
+      "meatInitial": "开局先撒几块肉。默认 4",
+      "candyPerKill": "每杀死一只小怪掉几颗糖（0 = 不掉）。默认 1",
+      "dropScatter": "糖/掉落物散开的半径（世界单位）。默认 0.5",
+      "candyLife": "糖在地上多少秒后自动消失。默认 25"
+    },
+    "meatInterval": 60.0,
+    "meatChance": 0.25,
+    "meatMax": 12,
+    "meatInitial": 4,
+    "candyPerKill": 1,
+    "dropScatter": 0.5,
+    "candyLife": 25.0
+  },
+  "levelUp": {
+    "_说明": "升级时停下来三选一。已经拥有的武器再抽到它的卡 → 在「攻击力+ / 冷却- / 发射数量+」里随机挑一种。每个字段的含义见下面的 _字段。",
+    "_字段": {
+      "choices": "每次升级给几张卡。默认 3",
+      "damageUpPct": "抽到「攻击力 +」时涨多少（0.10 = +10%）。默认 0.10",
+      "cooldownDownPct": "抽到「冷却 -」时缩多少（0.10 = 冷却变短 10%）。默认 0.10",
+      "projectileAdd": "抽到「发射数量 +」时一次多发几颗（只对火球/冰球这类飞行武器有效）。默认 1",
+      "projectileMax": "发射数量上限。默认 4",
+      "cooldownMin": "冷却下限（秒）；再抽「冷却 -」也不会比这个更低。默认 0.15"
+    },
+    "choices": 3,
+    "damageUpPct": 0.1,
+    "cooldownDownPct": 0.1,
+    "projectileAdd": 1,
+    "projectileMax": 4,
+    "cooldownMin": 0.15
+  },
+  "camera": {
+    "_说明": "咬击命中时的镜头抖动（幸存者模式专调）。每个字段的含义见下面的 _字段。",
+    "_字段": {
+      "shakeAmp": "咬中一口镜头抖多大（世界单位偏移；0.10 大约等于屏幕上抖 19 像素）；填 0 = 不抖。默认 0.10",
+      "shakeDur": "抖多久（秒）。默认 0.20",
+      "shakeRange": "多近的咬击才震镜头（世界单位，比这更远的不震）。默认 6"
+    },
+    "shakeAmp": 0.1,
+    "shakeDur": 0.2,
+    "shakeRange": 6.0
+  },
+  "time": {
+    "_说明": "一局时长规则。字段含义见下面的 _字段。",
+    "_字段": {
+      "limitSeconds": "一局多少秒。0（或负数）= 无限时间：倒计时不再结束对局、计时器改成正计时，只有玩家阵亡才结束这一把；填正数（比如 600）= 到点弹原版「时间结束」。默认 0"
+    },
+    "limitSeconds": 0
+  },
+  "world": {
+    "_说明": "把所有地图拼成一块大地图（幸存者模式）。每个字段的含义见下面的 _字段。",
+    "_字段": {
+      "maps": "参与拼接的地图 bundle 名（Assets/StreamingAssets 下：map1/map2/map6/map7/map8）。第一张 = 主岛 = 玩家开局点；每行 ceil(sqrt(张数)) 张（5 张 → 3 列 2 行）。留空或只留 1 张 = 不拼，就用当前这张图",
+      "gap": "岛与岛之间留多宽的缝（世界单位；0 = 紧贴，负数 = 重叠）。按 quad 对齐时 0 就已经是美术贴边了；按 land 对齐时 0 还不够（岛是不规则圆斑），要 -1 左右才真连通。默认 0.5",
+      "align": "对齐方式：\"quad\"（默认）= 按整张图的 quad 对齐（岛间留各自的黑边，画面最干净，但隔着海走不过去）；\"land\" = 按「最大连通陆地」对齐（陆地贴在一起，美术会叠一小截，能直接走过去）",
+      "exitMode": "走出岛边怎么处理：\"wrap\"（默认）= 落到最近的另一张岛（等于环形世界的群岛版，能跑遍 5 张图）；\"block\" = 当墙用，夹回本岛最近的陆地",
+      "scale": "拼好的世界整体放大几倍（1 = 原尺寸，5 = 放大 5 倍）。玩家/小怪/武器范围的大小不变 → 岛看起来就大了这么多倍，跑一张岛也要多花这么多倍时间（想快就把 player.moveSpeed 调大）。岛屿美术、可走网格、落地脚碰撞、回绕区会一起按这个倍数放。默认 5"
+    },
+    "maps": [
+      "map8",
+      "map1",
+      "map2",
+      "map6",
+      "map7"
+    ],
+    "gap": 0.5,
+    "align": "quad",
+    "exitMode": "wrap",
+    "scale": 5
+  },
+  "stages": [
+    {
+      "_说明": "阶段表的一行（其余各行结构相同）。字段含义见顶层 _字段 → stages[]。",
+      "name": "第1阶段",
+      "duration": 60,
+      "enemyHp": 10.0,
+      "enemyHpByMonster": []
+    },
+    {
+      "name": "第2阶段",
+      "duration": 60,
+      "enemyHp": 22.8,
+      "enemyHpByMonster": []
+    },
+    {
+      "name": "第3阶段",
+      "duration": 60,
+      "enemyHp": 37.2,
+      "enemyHpByMonster": []
+    },
+    {
+      "name": "第4阶段",
+      "duration": 60,
+      "enemyHp": 53.2,
+      "enemyHpByMonster": []
+    },
+    {
+      "name": "第5阶段",
+      "duration": 60,
+      "enemyHp": 70.8,
+      "enemyHpByMonster": []
+    },
+    {
+      "name": "第6阶段",
+      "duration": 60,
+      "enemyHp": 90.0,
+      "enemyHpByMonster": []
+    },
+    {
+      "name": "第7阶段",
+      "duration": 60,
+      "enemyHp": 110.8,
+      "enemyHpByMonster": []
+    },
+    {
+      "name": "第8阶段",
+      "duration": 60,
+      "enemyHp": 133.2,
+      "enemyHpByMonster": []
+    },
+    {
+      "name": "第9阶段",
+      "duration": 60,
+      "enemyHp": 157.2,
+      "enemyHpByMonster": []
+    },
+    {
+      "name": "第10阶段",
+      "duration": 60,
+      "enemyHp": 182.8,
+      "enemyHpByMonster": []
+    }
+  ],
+  "spawn": {
+    "_说明": "刷怪节奏 + 小怪属性。每个字段的含义见下面的 _字段。",
+    "_字段": {
+      "interval": "每隔几秒刷一只小怪。默认 0.9",
+      "ringRadius": "在玩家周围多大的环上刷（世界单位；环上找不到岛内落点会兜底）。默认 5",
+      "maxEnemies": "同时最多几只小怪。默认 40",
+      "batchEverySeconds": "每过多少秒「每波多刷几只」（难度爬升）。默认 22",
+      "maxBatch": "每波最多多刷几只。默认 4",
+      "minionScale": "小怪体型倍率（相对玩家）。默认 0.55",
+      "minionSpeed": "小怪移速（世界单位/秒）。默认 1.15",
+      "minionLevelDownChance": "小怪比玩家低一级的概率（原版「攻击者等级 ≥ 受害者才能咬死」，所以不让它们高过玩家）。默认 0.25",
+      "minionBiteCooldown": "小怪两次咬击之间的间隔（秒）。默认 0.6",
+      "minionDamage": "小怪每咬一口扣多少血（配 player.maxHp 用；1 = 恒为 1 点）。<0 = 原版规则（等级 ≥ 玩家就一口咬死）。默认 -1",
+      "minionBiteRange": "小怪咬击判定半径 = 小怪自身碰撞半径 × 该倍数。1 = 只有贴图碰撞体那么大（最小），2 = 两倍身位。0 = 用原版动画嘴尖（0.803 × 体型，= 碰撞半径的 2.87 倍，没改之前的默认）。实际「咬到」的距离还要再加被咬者自己的碰撞半径。默认 1"
+    },
+    "interval": 0.9,
+    "ringRadius": 5.0,
+    "maxEnemies": 40,
+    "batchEverySeconds": 22.0,
+    "maxBatch": 4,
+    "minionScale": 0.55,
+    "minionSpeed": 1.15,
+    "minionLevelDownChance": 0.25,
+    "minionBiteCooldown": 0.6,
+    "minionBiteRange": 1,
+    "minionDamage": 1
+  },
+  "enemyHp": {
+    "_说明": "备用血量公式（只在 stages 整套删空时生效）。每个字段的含义见下面的 _字段。",
+    "_字段": {
+      "baseHp": "血量的固定部分（第 0 分钟的血）。默认 10",
+      "perMinute": "每分钟线性加多少血。默认 12",
+      "perMinuteSquared": "每分钟二次项系数（分钟²）。默认 0.8",
+      "maxHp": "血量封顶。默认 100000"
+    },
+    "baseHp": 10.0,
+    "perMinute": 12.0,
+    "perMinuteSquared": 0.8,
+    "maxHp": 100000.0
+  },
+  "weapons": [
+    {
+      "_说明": "武器 1 撕咬 = 玩家自身的攻击力（开局就有，不用抽卡；cooldown 填得比 1.0 小会把 gongji 动画抽快，最快约 0.45 秒）。字段含义见顶层 _字段 → weapons[]。",
+      "id": "bite",
+      "unlockLevel": 1,
+      "damage": 12.0,
+      "damagePerLevel": 0.1,
+      "cooldown": 1.0,
+      "range": 0.0,
+      "radius": 0.0,
+      "speed": 0.0,
+      "slow": 0.0
+    },
+    {
+      "_说明": "武器 2 火球：要靠升级三选一拿到。unlockLevel=从几级开始这张卡才会出现在三选一里。cooldown=发射间隔秒数，range=自动锁敌距离，radius=爆炸半径，speed=飞行速度。",
+      "id": "fireball",
+      "unlockLevel": 2,
+      "damage": 26.0,
+      "damagePerLevel": 0.12,
+      "cooldown": 1.5,
+      "range": 7.0,
+      "radius": 1.1,
+      "speed": 7.5,
+      "slow": 0.0
+    },
+    {
+      "_说明": "武器 3 冰球：同火球，命中后附加 slow 秒减速。",
+      "id": "iceball",
+      "unlockLevel": 3,
+      "damage": 18.0,
+      "damagePerLevel": 0.1,
+      "cooldown": 1.8,
+      "range": 7.0,
+      "radius": 1.0,
+      "speed": 6.5,
+      "slow": 2.5
+    },
+    {
+      "_说明": "武器 4 旋风：以自己为圆心 radius 内的所有小怪结算一次伤害；cooldown=间隔秒数。",
+      "id": "whirl",
+      "unlockLevel": 5,
+      "damage": 30.0,
+      "damagePerLevel": 0.12,
+      "cooldown": 2.4,
+      "range": 0.0,
+      "radius": 2.0,
+      "speed": 0.0,
+      "slow": 0.0
+    },
+    {
+      "_说明": "武器 5 角色技能：每个角色自己的原版技能特效（按角色编号轮换），radius 内结算伤害；cooldown=间隔秒数。",
+      "id": "skill",
+      "unlockLevel": 7,
+      "damage": 40.0,
+      "damagePerLevel": 0.14,
+      "cooldown": 4.0,
+      "range": 0.0,
+      "radius": 2.8,
+      "speed": 0.0,
+      "slow": 0.0
+    }
+  ]
+}
